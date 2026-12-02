@@ -1,7 +1,7 @@
 import datetime as dt
 import unittest
 
-from watch import check_ledger, check_pins, check_schedule, first_tuesday
+from watch import check_ledger, check_pins, check_schedule, first_tuesday, monthly_archive_monday
 
 U = dt.timezone.utc
 
@@ -21,6 +21,29 @@ class Watch(unittest.TestCase):
         codes = [a['code'] for a in check_schedule(now, {'2026-11-23_053100': 1}, [], set())]
         self.assertEqual(codes, ['S-2'])
         self.assertEqual(check_schedule(now, {'2026-11-23_053100': 1}, [], {'2026-11-23_053100'}), [])
+
+    def test_weekly_snapshot_published_sunday_night(self):
+        # relevé publié dans la nuit de dimanche 29/11 à lundi 30/11, archivé le lundi et tiré le mardi : conforme
+        now = dt.datetime(2026, 12, 1, 15, tzinfo=U)
+        snaps = {'2026-11-23': 1, '2026-11-29': 1}
+        self.assertEqual(check_schedule(now, snaps, ['2026-11-29_20261201T073500Z'], {'2026-11-29'}), [])
+        self.assertEqual([a['code'] for a in check_schedule(now, snaps, ['2026-11-29_20261201T073500Z'], set())], ['S-2'])
+
+    def test_monthly_regime(self):
+        self.assertEqual(monthly_archive_monday(2026, 12), dt.date(2026, 12, 7))
+        self.assertEqual(monthly_archive_monday(2027, 2), dt.date(2027, 2, 8))    # 1er février 2027 : un lundi
+        audit = ['2026-12-02_20261201T073500Z']
+        # entre deux relevés mensuels : aucune alerte hebdomadaire
+        self.assertEqual(check_schedule(dt.datetime(2026, 12, 6, 12, tzinfo=U), {'2026-11-29': 1}, audit, {'2026-11-29'}), [])
+        # le mardi 08/12 à 09:00 UTC, le relevé de décembre doit être archivé et tiré au sort
+        now = dt.datetime(2026, 12, 8, 10, tzinfo=U)
+        self.assertEqual([a['code'] for a in check_schedule(now, {'2026-11-29': 1}, audit, {'2026-11-29'})], ['S-1'])
+        snaps = {'2026-11-29': 1, '2026-12-02': 1}
+        self.assertEqual([a['code'] for a in check_schedule(now, snaps, audit, {'2026-11-29'})], ['S-2'])
+        self.assertEqual(check_schedule(now, snaps, audit, {'2026-11-29', '2026-12-02'}), [])
+        # plus de 38 jours sans relevé : archivage en retard
+        late = dt.datetime(2027, 1, 4, 10, tzinfo=U)
+        self.assertIn('S-1', [a['code'] for a in check_schedule(late, {'2026-11-25': 1}, audit, {'2026-11-25'})])
 
     def test_missing_monthly_audit(self):
         now = dt.datetime(2026, 12, 1, 13, tzinfo=U)

@@ -1,8 +1,9 @@
 """Surveillance du dépôt public nice-agencies-open-audit, depuis un dépôt séparé.
 
 Chaque jour, ce script lit le dépôt de l'auditeur par l'API publique de GitHub et vérifie :
-  S-1  archivage hebdomadaire fait à temps (un relevé de moins de 8 jours) ;
-  S-2  tirage au sort présent pour le relevé du lundi, une fois passé le mardi 09:00 UTC ;
+  S-1  archivage fait à temps : relevé de la semaine (jusqu'au 29/11/2026), puis relevé du mois, archivé au plus tard
+       le premier lundi qui suit le 1er du mois (classement mensuel depuis le 01/12/2026) ;
+  S-2  tirage au sort présent pour ce relevé, une fois passé le mardi suivant à 09:00 UTC ;
   S-3  audit mensuel des deux IA présent, une fois passé le premier mardi du mois 12:00 UTC ;
   S-4  mandat et réglages de l'audit inchangés (empreintes épinglées dans expected.json) ;
   S-5  aucun relevé ni rapport supprimé ou modifié après sa publication (registre state/ledger.json) ;
@@ -26,6 +27,8 @@ TARGET = 'thomasgestioncassini/nice-agencies-open-audit'
 ROOT = Path(__file__).resolve().parent
 API = 'https://api.github.com'
 START_WEEKLY = dt.date(2026, 11, 23)     # premier lundi d'archivage programmé
+END_WEEKLY = dt.date(2026, 11, 30)       # dernier lundi du rythme hebdomadaire : classement mensuel depuis le 01/12/2026
+START_MONTHLY_SNAP = dt.date(2026, 12, 1)  # premier relevé mensuel (décision de l'éditeur du 29/11/2026)
 START_MONTHLY = dt.date(2026, 12, 1)     # premier audit mensuel programmé
 PINNED = ['config/mandate-v1.md', 'config/ai-models.json', 'config/audit-policy.json', 'config/methodology-v5.json',
           'config/networks.json', '.github/workflows/archive.yml', '.github/workflows/audit-ia.yml']
@@ -55,22 +58,42 @@ def last_monday(today: dt.date) -> dt.date:
     return today - dt.timedelta(days=today.weekday())
 
 
+def monthly_archive_monday(y: int, m: int) -> dt.date:
+    """Lundi d'archivage du relevé mensuel : premier lundi à partir du 2 (la mise à jour du site a lieu le 1er au matin)."""
+    d = dt.date(y, m, 2)
+    return d + dt.timedelta(days=(0 - d.weekday()) % 7)
+
+
 def check_schedule(now: dt.datetime, snapshots: dict, reports: list[str], draws: set[str]) -> list[dict]:
     """S-1 à S-3. snapshots : {nom du relevé}, reports : noms des rapports ayant une analyse d'IA, draws : relevés tirés."""
     out, today = [], now.date()
     dates = sorted(n[:10] for n in snapshots)
     if today >= START_WEEKLY + dt.timedelta(days=1):
-        if not dates or (today - dt.date.fromisoformat(dates[-1])).days > 8:
-            out.append({'code': 'S-1', 'titre': 'Archivage hebdomadaire manquant ou en retard',
+        max_age = 8 if today <= END_WEEKLY + dt.timedelta(days=1) else 38   # 38 jours : un mois et la marge d'archivage
+        if not dates or (today - dt.date.fromisoformat(dates[-1])).days > max_age:
+            out.append({'code': 'S-1', 'titre': 'Archivage manquant ou en retard',
                         'detail': f"dernier relevé archivé : {dates[-1] if dates else 'aucun'}"})
         mon = last_monday(today)
         due = dt.datetime.combine(mon + dt.timedelta(days=1), dt.time(9), dt.timezone.utc)
-        if mon >= START_WEEKLY and now >= due:
-            week = [n for n in snapshots if n[:10] == mon.isoformat()]
+        if START_WEEKLY <= mon <= END_WEEKLY and now >= due:
+            # relevé publié par le site dans la nuit de dimanche à lundi : daté du dimanche ou du lundi
+            jours = {mon.isoformat(), (mon - dt.timedelta(days=1)).isoformat()}
+            week = [n for n in snapshots if n[:10] in jours]
             if not week:
-                out.append({'code': 'S-1', 'titre': 'Relevé du lundi non archivé', 'detail': f'aucun relevé daté du {mon}'})
+                out.append({'code': 'S-1', 'titre': 'Relevé de la semaine non archivé',
+                            'detail': f'aucun relevé daté du {mon - dt.timedelta(days=1)} ou du {mon}'})
             elif not any(n in draws for n in week):
                 out.append({'code': 'S-2', 'titre': 'Tirage au sort manquant', 'detail': f'relevé du {mon} sans draw.json'})
+    debut = today.replace(day=1)
+    am = monthly_archive_monday(today.year, today.month)
+    due = dt.datetime.combine(am + dt.timedelta(days=1), dt.time(9), dt.timezone.utc)
+    if debut >= START_MONTHLY_SNAP and now >= due:
+        mois = [n for n in snapshots if debut.isoformat() <= n[:10] <= am.isoformat()]
+        if not mois:
+            out.append({'code': 'S-1', 'titre': 'Relevé du mois non archivé',
+                        'detail': f'aucun relevé daté du {debut} au {am}'})
+        elif not any(n in draws for n in mois):
+            out.append({'code': 'S-2', 'titre': 'Tirage au sort manquant', 'detail': f'relevé du mois de {debut:%m/%Y} sans draw.json'})
     ft = first_tuesday(today.year, today.month)
     if ft >= START_MONTHLY and now >= dt.datetime.combine(ft, dt.time(12), dt.timezone.utc):
         stamp = ft.strftime('%Y%m%d')
