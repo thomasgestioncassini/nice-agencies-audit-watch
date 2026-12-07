@@ -1,6 +1,6 @@
-# Surveillance du 2026-12-06 14:14 UTC
+# Surveillance du 2026-12-07 14:34 UTC
 
-Dépôt surveillé : thomasgestioncassini/nice-agencies-open-audit, commit d0641b58.
-20 relevés et 170 rapports suivis.
+Dépôt surveillé : thomasgestioncassini/nice-agencies-open-audit, commit 0e9a5475.
+21 relevés et 176 rapports suivis.
 
 Aucune anomalie.
